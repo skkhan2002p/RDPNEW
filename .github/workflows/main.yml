@@ -111,3 +111,150 @@ jobs:
               Write-Host "[$(Get-Date)] RDP Active - Use Ctrl+C in workflow to terminate"
               Start-Sleep -Seconds 300
           }
+# Automated Server Deployment with GitHub Actions
+
+This repository contains a production-ready GitHub Actions workflow (`.github/workflows/main.yml`) that automatically deploys your codebase to a remote server over SSH whenever changes are pushed to the `main` branch or triggered manually.
+
+---
+
+## 🚀 Features
+
+- **Automated SSH Deployment**: Connects securely to your remote server via SSH.
+- **Rsync Syncing**: Efficiently syncs project files while excluding `.git`, node modules, and unnecessary environment files.
+- **Post-Deployment Commands**: Automatically runs commands (e.g., install dependencies, restart services/PM2, reload Nginx/systemd).
+- **Manual Trigger Support**: Allows running deployments manually via the GitHub Actions UI (`workflow_dispatch`).
+- **Environment Isolation**: Uses GitHub Repository Secrets for secure credential management.
+
+---
+
+## 🔑 Required GitHub Secrets
+
+Before running the workflow, configure the following secrets in your GitHub repository (**Settings > Secrets and variables > Actions > New repository secret**):
+
+| Secret Name | Description | Example Value |
+| :--- | :--- | :--- |
+| `SERVER_HOST` | Remote server IP address or domain name | `192.0.2.1` or `deploy.example.com` |
+| `SERVER_USER` | SSH username on the remote server | `ubuntu` or `deploy` |
+| `SSH_PRIVATE_KEY` | Private SSH key matching the public key on server | `-----BEGIN OPENSSH PRIVATE KEY-----...` |
+| `SERVER_PORT` | *(Optional)* SSH port (default: `22`) | `22` or `2222` |
+| `DEPLOY_PATH` | Absolute path on remote server for app deployment | `/var/www/my-app` |
+
+---
+
+## 🛠️ Step-by-Step Setup Guide
+
+### Step 1: Generate SSH Key Pair on Local Machine or Server
+If you don't already have an SSH key pair dedicated to CI/CD deployments, generate one:
+
+```bash
+ssh-keygen -t ed25519 -C "github-actions-deploy" -f ~/.ssh/github_deploy_key -N ""
+```
+
+This creates two files:
+- `~/.ssh/github_deploy_key` (Private key — goes into GitHub Secrets)
+- `~/.ssh/github_deploy_key.pub` (Public key — goes onto remote server)
+
+---
+
+### Step 2: Add Public Key to Server Authorized Keys
+
+Log in to your remote server and add the public key content to `authorized_keys`:
+
+```bash
+# On your remote server:
+mkdir -p ~/.ssh
+chmod 700 ~/.ssh
+echo "YOUR_PUBLIC_KEY_CONTENT_HERE" >> ~/.ssh/authorized_keys
+chmod 600 ~/.ssh/authorized_keys
+```
+
+---
+
+### Step 3: Add Repository Secrets in GitHub
+
+1. Go to your repository on GitHub.
+2. Click **Settings** > **Secrets and variables** > **Actions**.
+3. Click **New repository secret** for each required key:
+   - Name: `SERVER_HOST` → Value: Server IP/Hostname
+   - Name: `SERVER_USER` → Value: SSH user (e.g., `ubuntu`)
+   - Name: `SSH_PRIVATE_KEY` → Value: Paste the full content of `github_deploy_key` (including `BEGIN` and `END` lines)
+   - Name: `DEPLOY_PATH` → Value: Absolute path (e.g., `/var/www/my-app`)
+
+---
+
+### Step 4: Ensure Target Directory Exists on Server
+
+Make sure the destination directory exists and is owned by your deployment user:
+
+```bash
+sudo mkdir -p /var/www/my-app
+sudo chown -R ubuntu:ubuntu /var/www/my-app
+```
+
+---
+
+## ⚡ Workflow Configuration (`.github/workflows/main.yml`)
+
+The workflow is triggered on:
+- Push to `main` branch
+- Manual execution via **Actions** tab (`workflow_dispatch`)
+
+```yaml
+name: Deploy to Server
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    name: Deploy Application
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup SSH & Deploy
+        uses: appleboy/rsync-action@v0.0.10
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          port: ${{ secrets.SERVER_PORT || 22 }}
+          source: "./"
+          target: ${{ secrets.DEPLOY_PATH }}
+          exclude: |
+            .git*
+            .github/
+            node_modules/
+            .env
+          script: |
+            cd ${{ secrets.DEPLOY_PATH }}
+            # Run post-deployment setup commands here
+            # npm install --production
+            # pm2 reload all
+```
+
+---
+
+## 🔍 How to Test Deployment
+
+1. Commit and push your changes to the `main` branch:
+   ```bash
+   git add .
+   git commit -m "Configure GitHub Actions deployment"
+   git push origin main
+   ```
+2. Navigate to the **Actions** tab in your GitHub repository.
+3. Click on the latest workflow run to view real-time build and deployment logs.
+
+---
+
+## 🛡️ Best Practices & Troubleshooting
+
+- **Permission Denied (publickey)**: Ensure the private key in `SSH_PRIVATE_KEY` secret has no passphrase and matches the public key added to `~/.ssh/authorized_keys` on the target server.
+- **Directory Permissions**: Ensure the `SERVER_USER` has write access to `DEPLOY_PATH`.
+- **Environment Variables**: Create `.env` files directly on the server to prevent committing sensitive passwords or secrets to Git repositories.
